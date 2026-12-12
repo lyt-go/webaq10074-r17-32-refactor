@@ -1,4 +1,5 @@
 import { formatPosition, locateFrame, readReleaseDirectory } from './release-package.js';
+import { fetchArchivedDirectory, fetchCabinetDirectory } from './release-media-cabinet.js';
 import { acceptReview, findAcceptedReview, readReview } from './maintenance-store.js';
 import {
   claimFollowup, closeFollowup, completeFollowup, prepareFollowup, readFollowup, readFollowupClaim,
@@ -10,6 +11,10 @@ const ticketInput = document.querySelector('#maintenance-ticket');
 const ticketResult = document.querySelector('#maintenance-ticket-result');
 const publicInput = document.querySelector('#maintenance-public');
 const publicResult = document.querySelector('#maintenance-public-result');
+const cabinetSite = document.querySelector('#maintenance-cabinet-site');
+const cabinetLoad = document.querySelector('#maintenance-cabinet-load');
+const archiveBuild = document.querySelector('#maintenance-archive-build');
+const archiveLoad = document.querySelector('#maintenance-archive-load');
 const supportInput = document.querySelector('#maintenance-support');
 const supportResult = document.querySelector('#maintenance-support-result');
 const locate = document.querySelector('#maintenance-locate');
@@ -94,6 +99,11 @@ function connectDirectory(input, output, kind, setDirectory) {
       if (selected !== selection) return;
       setDirectory(directory);
       output.textContent = `${directory.manifest.version} 已核对 ${directory.files.size} 个文件。`;
+      const counterpart = kind === 'public' ? diagnostics : publication;
+      if (counterpart && (counterpart.manifest.buildId !== directory.manifest.buildId
+          || counterpart.manifest.version !== directory.manifest.version)) {
+        output.textContent += ' 这份目录与另一份不是同一构建，请先选同一构建的公开目录和私有调试目录。';
+      }
       refreshLocate();
     } catch (error) {
       if (selected === selection) output.textContent = error.message;
@@ -103,6 +113,39 @@ function connectDirectory(input, output, kind, setDirectory) {
 
 connectDirectory(publicInput, publicResult, 'public', value => { publication = value; });
 connectDirectory(supportInput, supportResult, 'support', value => { diagnostics = value; });
+
+// 原公开目录已不在这台电脑上时，可直接从接班柜或柜外公开件存档取回同一次公开件。
+async function connectRetrievedPublic(button, source) {
+  if (button.disabled) return;
+  button.disabled = true;
+  publicResult.textContent = '正在读取实际公开件。';
+  publication = undefined;
+  clearLocation();
+  clearFollowupLocation();
+  refreshLocate();
+  try {
+    publication = await source();
+    publicResult.textContent = `${publication.manifest.version} 已读回 ${publication.files.size} 个公开文件。`;
+  } catch (error) {
+    publicResult.textContent = error.message;
+  } finally {
+    button.disabled = false;
+    refreshLocate();
+  }
+}
+
+cabinetLoad.addEventListener('click', () => connectRetrievedPublic(cabinetLoad, async () => {
+  const site = cabinetSite.value.trim();
+  if (!site) throw new Error('请输入接班介质柜站点。');
+  const { order, files } = await fetchCabinetDirectory(site);
+  if (order.site !== site || order.formatVersion !== 2) throw new Error('请读取本站公开介质柜。');
+  return readReleaseDirectory(files, 'public');
+}));
+archiveLoad.addEventListener('click', () => connectRetrievedPublic(archiveLoad, async () => {
+  const buildId = archiveBuild.value.trim().toLowerCase();
+  if (!/^[a-f0-9]{64}$/.test(buildId)) throw new Error('请输入复查单上的公开构建编号。');
+  return readReleaseDirectory(await fetchArchivedDirectory(buildId), 'public');
+}));
 
 locate.addEventListener('click', async () => {
   clearLocation();

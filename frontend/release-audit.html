@@ -15,6 +15,8 @@
       <label>公开目录 <input id="public-directory" type="file" webkitdirectory multiple></label>
       <label>接班介质柜站点 <input id="audit-cabinet-site" maxlength="80"></label>
       <button id="audit-cabinet-load" type="button">读取柜内公开件供定位</button>
+      <label>换柜后找回的公开构建 <input id="audit-archive-build" maxlength="64" placeholder="64 位构建编号"></label>
+      <button id="audit-archive-load" type="button">按构建读取公开件存档</button>
       <output id="public-result" role="status"></output>
       <ul id="public-files" aria-label="已核对的公开文件"></ul>
       <details>

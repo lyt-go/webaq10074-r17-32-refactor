@@ -2,12 +2,13 @@ import { availableReleases, downloadReceipt, issueReceipt, readReceipts } from '
 import { formatPosition, locateFrame, readReleaseDirectory } from './release-package.js';
 import { createReview, downloadReview } from './maintenance-store.js';
 import { compareReader, recheckReader } from './release-comparison.js';
-import { fetchCabinetDirectory, fetchCabinetOrder } from './release-media-cabinet.js';
-import { readMediaOrder } from './release-media-store.js';
+import { fetchArchivedDirectory, fetchCabinetDirectory } from './release-media-cabinet.js';
 
 const publicInput = document.querySelector('#public-directory');
 const cabinetSite = document.querySelector('#audit-cabinet-site');
 const loadCabinet = document.querySelector('#audit-cabinet-load');
+const archiveBuild = document.querySelector('#audit-archive-build');
+const loadArchive = document.querySelector('#audit-archive-load');
 const supportInput = document.querySelector('#support-directory');
 const publicResult = document.querySelector('#public-result');
 const supportResult = document.querySelector('#support-result');
@@ -42,6 +43,8 @@ let recheckAttempt = 0;
 let comparisonPending = false;
 let readerRecheckNeeded = false;
 let readerRechecked = false;
+// 从柜内读回的公开件只用于当次核对与定位；是否能在本机签发，按清单身份另记。
+let publicationIdentity;
 
 function clearLocation() {
   locationAttempt += 1;
@@ -55,9 +58,29 @@ function showOptions() {
   scriptPath.replaceChildren(...paths.map(path => new Option(path, path)));
 }
 
+function canIssue() {
+  if (!publication || comparisonPending) return false;
+  if (publicationIdentity?.origin !== 'local') return false;
+  if (publicationIdentity?.version && publicationIdentity.version !== publication.manifest.version) return false;
+  if (publicationIdentity?.buildId && publicationIdentity.buildId !== publication.manifest.buildId) return false;
+  return availableReleases().has(publication.manifest.version);
+}
+
 function updateApproval() {
-  approve.disabled = !publication || !availableReleases().has(publication.manifest.version) ||
-    comparisonPending || (readerRecheckNeeded && !readerRechecked);
+  const allowed = canIssue();
+  approve.disabled = !allowed || (readerRecheckNeeded && !readerRechecked);
+}
+
+function updateReceipt() {
+  const { version, buildId } = publication.manifest;
+  const previous = readReceipts()[version];
+  if (previous?.buildId === buildId && (!publicationIdentity || publicationIdentity.origin === 'local')) {
+    receipt = previous;
+    download.disabled = false;
+  } else {
+    receipt = undefined;
+    download.disabled = true;
+  }
 }
 
 function clearRecheck() {
@@ -145,10 +168,11 @@ recheckForm.addEventListener('submit', async event => {
   updateApproval();
 });
 
-async function selectPublication(readFiles) {
+async function selectPublication(readFiles, identity) {
   const selected = ++publicSelection;
   clearLocation();
   publication = undefined;
+  publicationIdentity = undefined;
   receipt = undefined;
   approve.disabled = true;
   download.disabled = true;
@@ -158,12 +182,19 @@ async function selectPublication(readFiles) {
   void updateComparison();
   try {
     const selection = await readFiles();
-    if (selected !== publicSelection || !selection.length) return;
+    if (selected !== publicSelection || !selection?.length) return;
     const verified = await readReleaseDirectory(selection, 'public');
     if (selected !== publicSelection) return;
     publication = verified;
+    publicationIdentity = identity ? { ...identity, ...{
+      version: verified.manifest.version, buildId: verified.manifest.buildId } } : { origin: 'local' };
     const { version, buildId, files } = verified.manifest;
     publicResult.textContent = `${version} 已核对 ${files.length} 个公开文件。`;
+    if (publicationIdentity.origin !== 'local') {
+      publicResult.textContent += ' 本机只用于核对与定位，不在这次读回时签发。';
+    }
+    const note = sameBuildNote();
+    if (note) supportResult.textContent = note;
     fileList.replaceChildren(...files.map(entry => {
       const item = document.createElement('li');
       item.textContent = entry.path;
@@ -172,28 +203,34 @@ async function selectPublication(readFiles) {
     showOptions();
     if (!availableReleases().has(version)) receiptResult.textContent = '请先在发布列表登记该版本。';
     void updateComparison();
-    const previous = readReceipts()[version];
-    if (previous?.buildId === buildId) {
-      receipt = previous;
-      download.disabled = false;
-    }
+    updateReceipt();
   } catch (error) {
     if (selected === publicSelection) publicResult.textContent = error.message;
+  } finally {
+    updateApproval();
   }
 }
 
 publicInput.addEventListener('change', () => selectPublication(() => publicInput.files));
-loadCabinet.addEventListener('click', () => {
+loadCabinet.addEventListener('click', async () => {
   const site = cabinetSite.value.trim();
   if (!site) {
     publicResult.textContent = '请输入接班介质柜站点。';
     return;
   }
-  return selectPublication(async () => {
-    const order = readMediaOrder(await fetchCabinetOrder(site));
+  await selectPublication(async () => {
+    const { order, files } = await fetchCabinetDirectory(site);
     if (order.site !== site || order.formatVersion !== 2) throw new Error('请读取本站公开介质柜。');
-    return fetchCabinetDirectory(order);
-  });
+    return files;
+  }, { origin: 'cabinet' });
+});
+loadArchive.addEventListener('click', async () => {
+  const buildId = archiveBuild.value.trim().toLowerCase();
+  if (!/^[a-f0-9]{64}$/.test(buildId)) {
+    publicResult.textContent = '请输入要找回的公开构建编号。';
+    return;
+  }
+  await selectPublication(() => fetchArchivedDirectory(buildId), { origin: 'archive' });
 });
 
 supportInput.addEventListener('change', async () => {
@@ -204,11 +241,24 @@ supportInput.addEventListener('change', async () => {
     const verified = await readReleaseDirectory(supportInput.files, 'support');
     if (selected !== supportSelection) return;
     diagnostics = verified;
+    if (publication && (publication.manifest.buildId !== verified.manifest.buildId
+        || publication.manifest.version !== verified.manifest.version)) {
+      supportResult.textContent = '这份调试目录与当前公开件不是同一构建，请先选入同一构建的公开目录和调试目录。';
+      return;
+    }
     supportResult.textContent = `${verified.manifest.version} 已读取 ${verified.files.size} 份调试映射。`;
   } catch (error) {
     if (selected === supportSelection) supportResult.textContent = error.message;
   }
 });
+
+// 先选了不同构建的调试目录时，选入公开件后同样提示先选同一构建的目录。
+function sameBuildNote() {
+  if (!publication || !diagnostics) return '';
+  return publication.manifest.buildId === diagnostics.manifest.buildId
+    && publication.manifest.version === diagnostics.manifest.version
+    ? '' : '当前公开件与调试目录不是同一构建，请先选同一构建的公开目录和调试目录。';
+}
 
 approve.addEventListener('click', () => {
   updateApproval();
@@ -229,6 +279,12 @@ generateForm.addEventListener('submit', async event => {
   const script = scriptPath.value;
   const line = document.querySelector('#generated-line').valueAsNumber;
   const column = document.querySelector('#generated-column').valueAsNumber;
+  if (!selectedPublication || !diagnostics) return;
+  if (selectedPublication.manifest.buildId !== diagnostics.manifest.buildId
+      || selectedPublication.manifest.version !== diagnostics.manifest.version) {
+    frameResult.textContent = '请先选择同一构建的公开目录和调试目录。';
+    return;
+  }
   try {
     const position = await locateFrame(selectedPublication, diagnostics, script, line, column);
     if (attempt !== locationAttempt) return;

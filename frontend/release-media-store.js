@@ -85,9 +85,11 @@ export async function acceptMediaOrder(site, order, media, markup) {
     if (prior.site === order.site && prior.manifestDigest === order.manifestDigest) return prior;
     if (prior.site) throw new Error('该核交单编号已有另一笔记录。');
     const record = confirmDelivery(order.site, order.delivery, markup);
+    // 领取记录按核交单编号保留，换柜或再次接班后仍能按原号查回。
     const result = { site: record.site, version: record.version, buildId: record.buildId,
       manifestDigest: media.manifestDigest, receivedAt: record.receivedAt };
     localStorage.setItem(key, JSON.stringify(result));
+    localStorage.setItem(`${STORAGE}:latest:${order.site}`, JSON.stringify(result));
     return result;
   };
   const lock = `${STORAGE}:${order.id}`;

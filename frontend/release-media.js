@@ -4,7 +4,7 @@ import { readReceipts } from './release-evidence.js';
 import { acceptMediaOrder, issueMediaOrder, matchesMediaDirectory, priorMediaIntake, readMediaOrder,
   readPublicMedia } from './release-media-store.js';
 import { downloadJSON } from './json-download.js';
-import { fetchCabinetDirectory, fetchCabinetOrder, writeCabinetDirectory } from './release-media-cabinet.js';
+import { fetchCabinetDirectory, writeCabinetDirectory } from './release-media-cabinet.js';
 
 const directory = document.querySelector('#media-directory');
 const ownStatus = document.querySelector('#media-status');
@@ -145,8 +145,8 @@ cabinetRead.addEventListener('click', async () => {
   directory.disabled = incoming.disabled = true;
   controls();
   try {
-    const candidate = readMediaOrder(await fetchCabinetOrder(station));
-    const actual = await readPublicMedia(await fetchCabinetDirectory(candidate));
+    const { order: candidate, files } = await fetchCabinetDirectory(station);
+    const actual = await readPublicMedia(files);
     if (candidate.site !== station || !matchesMediaDirectory(candidate, actual)) {
       throw new Error('柜内实际介质、本站已签公开目录或核交单不符。');
     }

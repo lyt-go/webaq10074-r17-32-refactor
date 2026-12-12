@@ -16,6 +16,13 @@
       <output id="maintenance-ticket-result" role="status"></output>
       <label>原公开目录 <input id="maintenance-public" type="file" webkitdirectory multiple></label>
       <output id="maintenance-public-result" role="status"></output>
+      <details>
+        <summary>原公开目录不在本机时取回</summary>
+        <label>接班介质柜站点 <input id="maintenance-cabinet-site" maxlength="80"></label>
+        <button type="button" id="maintenance-cabinet-load">读取柜内公开件</button>
+        <label>公开构建编号 <input id="maintenance-archive-build" maxlength="64"></label>
+        <button type="button" id="maintenance-archive-load">按构建读取公开件存档</button>
+      </details>
       <label>原私有调试目录 <input id="maintenance-support" type="file" webkitdirectory multiple></label>
       <output id="maintenance-support-result" role="status"></output>
       <button id="maintenance-locate" type="button" disabled>重新定位</button>
